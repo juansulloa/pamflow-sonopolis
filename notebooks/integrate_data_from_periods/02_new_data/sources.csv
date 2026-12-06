@@ -1,0 +1,7 @@
+sheet,period,group,filepath,include,notes
+deployments,PB,birds,data/output_pb/export/deployments_gbif.csv,yes,
+deployments,PB,anurans,data/output_pb_anura/export/deployments_gbif.csv,no,Same table as PB birds
+media,PB,birds,data/output_pb/export/media_gbif.csv,yes,
+media,PB,anurans,data/output_pb_anura/export/media_gbif.csv,no,Same table as PB birds
+observations,PB,birds,data/output_pb/export/observations_gbif.csv,yes,
+observations,PB,anurans,data/output_pb_anura/export/observations_gbif.csv,yes,
