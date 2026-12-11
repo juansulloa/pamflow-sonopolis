@@ -172,3 +172,7 @@ venv.bak/
 
 # Kedro Viz
 .viz/stats.json
+
+# Data files of the period integration (inputs and outputs)
+notebooks/integrate_data_from_periods/01_previous_data/
+notebooks/integrate_data_from_periods/output/
