@@ -1,27 +1,23 @@
 """
-Heatmap de patrones acusticos diarios por punto de muestreo (deploymentID).
+Daily acoustic activity heatmaps per sampling point (deploymentID).
 
-Para cada deployment, grafica un heatmap especie x hora del dia (0-23) con la
-intensidad de color = numero de registros de deteccion (filas) de esa especie
-en esa hora, ordenando las especies de mayor a menor numero total de
-detecciones. Al lado derecho del heatmap, un eje Y secundario muestra el
-total de registros por especie.
+For each deployment, plots a species x hour of day (0-23) heatmap where color is
+the number of detection records of the species in that hour. Species are sorted
+by total detections, shown on a secondary Y axis. A final heatmap aggregates all
+deployments.
 
-Input:
-    ../../data/output/data_preparation/media.csv           (mediaID, timestamp)
-    ../../data/output/data_preparation/deployments.csv     (deploymentID, locationName)
-    ../../data/output/validation/observations_thresholded.csv
-        (deploymentID, mediaID, scientificName, observationID)
+Usage:
+    python species_detection_patterns_per_area.py \
+        --env-dirs data/output_pb data/output_pb_anura --output-dir DIR
 
-    La hora del dia se deriva del `timestamp` de media.csv (hora local, ISO8601
-    con offset), no de `eventStart`/`eventEnd` de observations (esos son
-    offsets en segundos dentro del archivo de audio, no hora absoluta).
+Input: the media, deployments and thresholded observations of each environment,
+combined in memory (see combine_environments.py). The hour comes from the media
+`timestamp` (local time), not from `eventStart`/`eventEnd`, which are offsets in
+seconds within the audio file.
 
 Output:
-    Un archivo acoustic_patterns_<deploymentID>.pdf por cada deployment con
-    detecciones validas, mas un acoustic_patterns_todos_los_sitios.pdf con
-    todas las especies agregadas entre todos los deployments, guardados en
-    esta misma carpeta.
+    DIR/species/acoustic_patterns_<deploymentID>.png
+    DIR/species/acoustic_patterns_todos_los_sitios.png
 """
 
 from pathlib import Path
@@ -29,30 +25,30 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
+from combine_environments import load_pamdp, parse_args
 from matplotlib.colors import PowerNorm
+from plot_layout import BOTTOM_MARGIN, FIG_WIDTH, LEFT_MARGIN, RIGHT_MARGIN, TOP_MARGIN
 
 HOURS = list(range(24))
-COLOR_GAMMA = 0.3  # <1 comprime los valores altos y realza los conteos bajos
+COLOR_GAMMA = 0.3  # <1 compresses high values and enhances low counts
 
 
-def load_data(media_path, deployments_path, observations_path):
-    """Carga y une observaciones + hora del dia (via media) + nombre del sitio (via deployments)."""
-    obs = pd.read_csv(observations_path)
-    obs = obs[obs["scientificName"].notna()].copy()
-
-    media = pd.read_csv(media_path, usecols=["mediaID", "timestamp"])
-    obs = obs.merge(media, on="mediaID", how="left")
+def load_data(env_dirs):
+    """Load the combined observations with their hour of day, and the deployments."""
+    media, deployments, obs = load_pamdp(env_dirs)
+    obs = obs[obs["scientificName"] != ""]
+    obs = obs.merge(media[["mediaID", "timestamp"]], on="mediaID", how="left")
     obs["hour"] = pd.to_datetime(obs["timestamp"]).dt.hour
 
-    deployments = pd.read_csv(deployments_path, usecols=["deploymentID", "locationName"])
+    deployments = deployments[["deploymentID", "locationName"]].replace("", pd.NA)
 
     return obs, deployments
 
 
 def build_pivot(df_deployment):
-    """Construye la tabla especie x hora (conteo de registros) y los totales por especie.
+    """Build the species x hour table (record counts) and the totals per species.
 
-    Las especies quedan ordenadas de mayor a menor numero total de detecciones.
+    Species are sorted by total detections, from highest to lowest.
     """
     pivot = df_deployment.pivot_table(
         index="scientificName", columns="hour", values="observationID", aggfunc="count", fill_value=0
@@ -66,15 +62,14 @@ def build_pivot(df_deployment):
 
 
 def plot_heatmap(pivot, totals, title, output_path):
-    """Grafica el heatmap especie x hora, con el total de registros por especie como eje Y derecho."""
+    """Plot the species x hour heatmap, with the total records per species on the right Y axis."""
     n_species = len(pivot)
     fig_height = max(4, 0.3 * n_species)
 
-    fig, ax_heatmap = plt.subplots(figsize=(10, fig_height))
+    fig, ax_heatmap = plt.subplots(figsize=(FIG_WIDTH, fig_height))
 
-    # PowerNorm (gamma<1) comprime los conteos altos de la especie dominante y
-    # realza el contraste en conteos bajos, sin excluir las celdas en 0 (a
-    # diferencia de LogNorm, que no acepta ceros).
+    # PowerNorm (gamma<1) compresses the high counts of the dominant species and
+    # enhances low counts without excluding zero cells (unlike LogNorm).
     sns.heatmap(
         pivot,
         ax=ax_heatmap,
@@ -85,33 +80,36 @@ def plot_heatmap(pivot, totals, title, output_path):
         linecolor="white",
     )
     ax_heatmap.set_xlabel("Hora del día")
-    ax_heatmap.set_ylabel("Num. detecciones")
+    ax_heatmap.set_ylabel("")
     ax_heatmap.set_yticklabels(ax_heatmap.get_yticklabels(), fontstyle="italic")
 
-    # Eje Y derecho con el total de registros por especie, alineado fila a fila.
+    # Right Y axis with the total records per species, aligned row by row.
     ax_totals = ax_heatmap.twinx()
     ax_totals.set_ylim(ax_heatmap.get_ylim())
     ax_totals.set_yticks(ax_heatmap.get_yticks())
     ax_totals.set_yticklabels(totals.values)
-    ax_totals.set_ylabel("")
+    ax_totals.set_ylabel("Num. detecciones", rotation=270, labelpad=14)
     ax_heatmap.set_title(title)
     sns.despine(ax=ax_totals, left=True, right=True, bottom=True, top=True)
-    fig.tight_layout()
+    fig.subplots_adjust(
+        left=LEFT_MARGIN / FIG_WIDTH,
+        right=1 - RIGHT_MARGIN / FIG_WIDTH,
+        bottom=BOTTOM_MARGIN / fig_height,
+        top=1 - TOP_MARGIN / fig_height,
+    )
 
-    fig.savefig(output_path, bbox_inches="tight")
+    fig.savefig(output_path)
     plt.close(fig)
 
     return output_path
 
 
 if __name__ == "__main__":
-    # --- Rutas ---
-    MEDIA_PATH = "../../data/output/data_preparation/media.csv"
-    DEPLOYMENTS_PATH = "../../data/output/data_preparation/deployments.csv"
-    OBSERVATIONS_PATH = "../../data/output/validation/observations_thresholded.csv"
-    OUTPUT_DIR = "../../data/output/acoustic_patterns_per_area/plots_species/"
+    args = parse_args("Plot species x hour heatmaps from several environments.")
+    output_dir = args.output_dir / "species"
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    obs, deployments = load_data(MEDIA_PATH, DEPLOYMENTS_PATH, OBSERVATIONS_PATH)
+    obs, deployments = load_data(args.env_dirs)
 
     for deployment_id in sorted(obs["deploymentID"].unique()):
         df_deployment = obs[obs["deploymentID"] == deployment_id]
@@ -120,12 +118,12 @@ if __name__ == "__main__":
         title = f"{deployment_id}" if pd.isna(location_name) else f"{deployment_id} — {location_name}"
 
         pivot, totals = build_pivot(df_deployment)
-        output_path = Path(OUTPUT_DIR) / f"acoustic_patterns_{deployment_id}.png"
+        output_path = output_dir / f"acoustic_patterns_{deployment_id}.png"
         plot_heatmap(pivot, totals, title, output_path)
-        print(f"Guardado: {output_path} ({len(pivot)} especies, {int(totals.sum())} registros)")
+        print(f"Saved: {output_path} ({len(pivot)} species, {int(totals.sum())} records)")
 
-    # Plot agregado: todas las especies detectadas en todos los puntos de muestreo juntos.
+    # Aggregated plot: every species detected across all sampling points.
     pivot_all, totals_all = build_pivot(obs)
-    output_path_all = Path(OUTPUT_DIR) / "acoustic_patterns_todos_los_sitios.png"
+    output_path_all = output_dir / "acoustic_patterns_todos_los_sitios.png"
     plot_heatmap(pivot_all, totals_all, "Todos los puntos de muestreo", output_path_all)
-    print(f"Guardado: {output_path_all} ({len(pivot_all)} especies, {int(totals_all.sum())} registros)")
+    print(f"Saved: {output_path_all} ({len(pivot_all)} species, {int(totals_all.sum())} records)")

@@ -1,35 +1,24 @@
 """
-Heatmap de patrones acusticos diarios por punto de muestreo (deploymentID),
-para las etiquetas PANNs dominantes de biofonia, antropofonia y geofonia.
+Daily acoustic activity heatmaps per sampling point (deploymentID) for the
+dominant PANNs labels of biophony, anthropophony, geophony and silence.
 
-Para cada deployment, grafica 3 subplots apilados (uno por biofonia,
-antropofonia y geofonia), cada uno un heatmap etiqueta x hora del dia (0-23)
-con la intensidad de color = suma de classificationProbability de esa
-etiqueta en esa hora (no un conteo de eventos discretos: cada fila de
-{deploymentID}_observations.csv es una prediccion top-k de PANNs por
-ventana de 10s con una probabilidad continua). Las etiquetas de cada subplot
-se restringen a las top_biophony_labels / top_anthropophony_labels /
-top_geophony_labels de soundscape_comparison_table.csv, ordenadas de mayor a
-menor intensidad total. El titulo de cada subplot indica la categoria y su
-porcentaje (pct_biophony/pct_anthropophony/pct_geophony). Al lado derecho de
-cada subplot, un eje Y secundario muestra la intensidad total por etiqueta.
+For each deployment, plots 4 stacked label x hour of day (0-23) heatmaps, where
+color is the sum of classificationProbability of the label in that hour (PANNs
+gives top-k predictions with a continuous probability per 10 s window, not
+discrete events). The labels of each panel are the top_<category>_labels of the
+comparison table, sorted by total intensity, which is shown on a secondary Y
+axis. Panel titles show the category percentage (pct_<category>).
 
-Input:
-    ../../data/output/data_preparation/media.csv           (mediaID, timestamp)
-    ../../data/output/data_preparation/deployments.csv     (deploymentID, locationID)
-    ../../data/output/panns/soundscape_comparison_table.csv
-        (deploymentID, pct_biophony, pct_anthropophony, pct_geophony,
-         top_biophony_labels, top_anthropophony_labels, top_geophony_labels)
-    ../../data/output/panns/{deploymentID}_observations.csv
-        (deploymentID, mediaID, label, classificationProbability)
+Usage:
+    python panns_detections_patterns_per_deploymentID.py \
+        --env-dirs data/output_pa data/output_pb --output-dir DIR
 
-    La hora del dia se deriva del `timestamp` de media.csv (hora local, ISO8601
-    con offset), no de `eventStart`/`eventEnd` de observations (esos son
-    offsets en segundos dentro del archivo de audio, no hora absoluta).
+Input: media, deployments and PANNs results of each environment, combined in
+memory (see combine_environments.py). The hour comes from the media `timestamp`
+(local time).
 
 Output:
-    Un archivo acoustic_patterns_panns_<deploymentID>.png por cada deployment
-    listado en soundscape_comparison_table.csv, guardado en esta misma carpeta.
+    DIR/panns/acoustic_patterns_panns_<locationID>-<deploymentID>.png
 """
 
 from pathlib import Path
@@ -37,24 +26,19 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
+from combine_environments import load_deployments, load_media, load_panns, parse_args
+from plot_layout import BOTTOM_MARGIN, FIG_WIDTH, LEFT_MARGIN, PLOT_WIDTH, wrap_label
 
 HOURS = list(range(24))
-CATEGORY_ORDER = ["biophony", "anthropophony", "geophony"]
-CATEGORY_LABELS = {"biophony": "Biophony", "anthropophony": "Anthropophony", "geophony": "Geophony"}
+ROW_HEIGHT = 0.6  # same row thickness in every panel
+PANEL_TOP_MARGIN = 0.75  # figure title and first panel title
+PANEL_GAP = 0.65  # x tick labels and next panel title
+CATEGORY_ORDER = ["biophony", "anthropophony", "geophony", "silence"]
+CATEGORY_LABELS = {"biophony": "Biophony", "anthropophony": "Anthropophony", "geophony": "Geophony", "silence": "Silence"}
 
 
-def load_data(media_path, deployments_path, comparison_table_path):
-    """Carga media (hora), deployments (locationID) y la tabla comparativa de PANNs."""
-    media = pd.read_csv(media_path, usecols=["mediaID", "timestamp"])
-    deployments = pd.read_csv(deployments_path, usecols=["deploymentID", "locationID"])
-    comparison_table = pd.read_csv(comparison_table_path)
-
-    return media, deployments, comparison_table
-
-
-def load_observations(observations_dir, deployment_id):
-    """Carga las observaciones crudas (sin filtrar) de un deployment, o None si no existen."""
-    observations_path = Path(observations_dir) / f"{deployment_id}_observations.csv"
+def load_observations(observations_path):
+    """Load the raw (unfiltered) observations of a deployment, or None if missing."""
     if not observations_path.exists():
         return None
 
@@ -62,13 +46,11 @@ def load_observations(observations_dir, deployment_id):
 
 
 def parse_label_list(labels_str, known_labels):
-    """Separa un string de etiquetas unidas por ', ' usando el vocabulario de etiquetas conocidas.
+    """Split a string of labels joined by ', ' using the vocabulary of known labels.
 
-    Algunas etiquetas de AudioSet contienen comas en su propio nombre (p.ej.
-    "Bird vocalization, bird call, bird song" o "Chirp, tweet"), asi que no se
-    puede separar de forma segura solo con str.split(","). En su lugar se
-    hace un match greedy contra las etiquetas realmente presentes en las
-    observaciones del deployment (mas largas primero).
+    Some AudioSet labels contain commas (e.g. "Bird vocalization, bird call,
+    bird song" or "Chirp, tweet"), so str.split(",") is not safe. Labels present
+    in the deployment observations are matched greedily instead, longest first.
     """
     if pd.isna(labels_str) or not str(labels_str).strip():
         return []
@@ -87,7 +69,7 @@ def parse_label_list(labels_str, known_labels):
                 remaining = remaining[len(label) + 2 :]
                 break
         else:
-            # Ninguna etiqueta conocida calza con el inicio: separa en la primera coma (best effort).
+            # No known label matches the start: split at the first comma (best effort).
             head, _, remaining = remaining.partition(", ")
             matched.append(head)
 
@@ -95,7 +77,7 @@ def parse_label_list(labels_str, known_labels):
 
 
 def get_deployment_labels(comparison_row, known_labels):
-    """Extrae el mapeo etiqueta->categoria y los porcentajes de una fila de la tabla comparativa."""
+    """Get the label->category mapping and the percentages from a comparison table row."""
     label_to_category = {}
     for category in CATEGORY_ORDER:
         labels_str = comparison_row.get(f"top_{category}_labels", "")
@@ -108,7 +90,7 @@ def get_deployment_labels(comparison_row, known_labels):
 
 
 def filter_and_localize(obs, label_to_category, media):
-    """Filtra las observaciones a las etiquetas dominantes y agrega categoria + hora del dia."""
+    """Keep the observations of the dominant labels and add category and hour of day."""
     obs = obs[obs["label"].isin(label_to_category)].copy()
     if obs.empty:
         return obs.assign(category=[], hour=[])
@@ -121,11 +103,10 @@ def filter_and_localize(obs, label_to_category, media):
 
 
 def build_pivots(df_deployment, label_to_category):
-    """Construye, por categoria, la tabla etiqueta x hora (suma de classificationProbability).
+    """Build, per category, the label x hour table (sum of classificationProbability).
 
-    Dentro de cada categoria, las etiquetas quedan ordenadas de mayor a menor
-    intensidad total. Devuelve un dict category -> (pivot, totals); las
-    categorias sin datos quedan con un pivot/totals vacios.
+    Labels are sorted by total intensity within each category. Returns a dict
+    category -> (pivot, totals), empty for categories without data.
     """
     pivots = {}
     for category in CATEGORY_ORDER:
@@ -151,13 +132,22 @@ def build_pivots(df_deployment, label_to_category):
 
 
 def plot_heatmap_grid(pivots, pct, title, output_path):
-    """Grafica 3 subplots apilados (biofonia, antropofonia, geofonia), cada uno con su eje Y derecho de intensidad total."""
+    """Plot the stacked heatmaps, each with its total intensity on the right Y axis."""
     row_counts = [max(len(pivots[category][0]), 1) for category in CATEGORY_ORDER]
-    fig_height = sum(max(1.8, 0.45 * count) for count in row_counts) + 1.0
+    panel_heights = [ROW_HEIGHT * count for count in row_counts]
+    fig_height = PANEL_TOP_MARGIN + sum(panel_heights) + PANEL_GAP * (len(panel_heights) - 1) + BOTTOM_MARGIN
 
-    fig, axes = plt.subplots(
-        len(CATEGORY_ORDER), 1, figsize=(10, fig_height), height_ratios=row_counts
-    )
+    # Axes are placed by hand: their position does not depend on the label lengths.
+    fig = plt.figure(figsize=(FIG_WIDTH, fig_height))
+    axes = []
+    top = fig_height - PANEL_TOP_MARGIN
+    for height in panel_heights:
+        axes.append(
+            fig.add_axes(
+                [LEFT_MARGIN / FIG_WIDTH, (top - height) / fig_height, PLOT_WIDTH / FIG_WIDTH, height / fig_height]
+            )
+        )
+        top -= height + PANEL_GAP
 
     for ax, category in zip(axes, CATEGORY_ORDER):
         pivot, totals = pivots[category]
@@ -181,6 +171,7 @@ def plot_heatmap_grid(pivots, pct, title, output_path):
         ax.set_ylabel("")
         ax.set_xlabel("")
         ax.set_title(subplot_title)
+        ax.set_yticklabels([wrap_label(label) for label in pivot.index], rotation=0)
 
         ax_totals = ax.twinx()
         ax_totals.set_ylim(ax.get_ylim())
@@ -190,43 +181,40 @@ def plot_heatmap_grid(pivots, pct, title, output_path):
         sns.despine(ax=ax_totals, left=True, right=True, bottom=True, top=True)
 
     axes[-1].set_xlabel("Hora del día")
-    fig.suptitle(title)
-    fig.tight_layout()
+    fig.suptitle(title, x=(LEFT_MARGIN + PLOT_WIDTH / 2) / FIG_WIDTH, y=1 - 0.1 / fig_height)
 
-    fig.savefig(output_path, bbox_inches="tight")
+    fig.savefig(output_path)
     plt.close(fig)
 
     return output_path
 
 
 if __name__ == "__main__":
-    # --- Rutas ---
-    MEDIA_PATH = "../../data/output/data_preparation/media.csv"
-    DEPLOYMENTS_PATH = "../../data/output/data_preparation/deployments.csv"
-    COMPARISON_TABLE_PATH = "../../data/output/panns/soundscape_comparison_table.csv"
-    OBSERVATIONS_DIR = "../../data/output/panns/"
-    OUTPUT_DIR = "../../data/output/acoustic_patterns_per_area/plots_panns_categories/"
+    args = parse_args("Plot PANNs label x hour heatmaps from several environments.")
+    output_dir = args.output_dir / "panns"
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
-    media, deployments, comparison_table = load_data(MEDIA_PATH, DEPLOYMENTS_PATH, COMPARISON_TABLE_PATH)
+    media = load_media(args.env_dirs)[["mediaID", "timestamp"]]
+    deployments = load_deployments(args.env_dirs)[["deploymentID", "locationID"]].replace("", pd.NA)
+    comparison_table, observation_paths = load_panns(args.env_dirs)
 
     for _, comparison_row in comparison_table.iterrows():
         deployment_id = comparison_row["deploymentID"]
 
-        raw_obs = load_observations(OBSERVATIONS_DIR, deployment_id)
+        raw_obs = load_observations(observation_paths[deployment_id])
         if raw_obs is None or raw_obs.empty:
-            print(f"Omitido: {deployment_id} (sin observaciones)")
+            print(f"Skipped: {deployment_id} (no observations)")
             continue
 
         known_labels = set(raw_obs["label"].unique())
         label_to_category, pct = get_deployment_labels(comparison_row, known_labels)
         if not label_to_category:
-            print(f"Omitido: {deployment_id} (sin etiquetas dominantes)")
+            print(f"Skipped: {deployment_id} (no dominant labels)")
             continue
 
         df_deployment = filter_and_localize(raw_obs, label_to_category, media)
         if df_deployment.empty:
-            print(f"Omitido: {deployment_id} (sin observaciones tras filtrar)")
+            print(f"Skipped: {deployment_id} (no observations after filtering)")
             continue
 
         match = deployments.loc[deployments["deploymentID"] == deployment_id, "locationID"]
@@ -236,9 +224,9 @@ if __name__ == "__main__":
         file_stem = deployment_id if not has_location_id else f"{location_id}-{deployment_id}"
 
         pivots = build_pivots(df_deployment, label_to_category)
-        output_path = Path(OUTPUT_DIR) / f"acoustic_patterns_panns_{file_stem}.png"
+        output_path = output_dir / f"acoustic_patterns_panns_{file_stem}.png"
         plot_heatmap_grid(pivots, pct, title, output_path)
 
         n_labels = sum(len(pivot) for pivot, _ in pivots.values())
         total_intensity = sum(totals.sum() for _, totals in pivots.values())
-        print(f"Guardado: {output_path} ({n_labels} etiquetas, intensidad total {total_intensity:.1f})")
+        print(f"Saved: {output_path} ({n_labels} labels, total intensity {total_intensity:.1f})")
