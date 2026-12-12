@@ -179,3 +179,8 @@ notebooks/integrate_data_from_periods/output/
 
 # local outputs of acoustic patterns notebooks
 notebooks/acoustic_patterns_per_area/PB/
+
+# outputs of the soundscape map script
+notebooks/mapa_paisaje_sonoro/*.png
+notebooks/mapa_paisaje_sonoro/*.pdf
+notebooks/mapa_paisaje_sonoro/*.csv

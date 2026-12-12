@@ -1,7 +1,7 @@
 """Draft figures: district soundscape map (one pie per area).
 
 Run from the pamflow repository root:
-    python ~/Downloads/mapa_paisaje_sonoro/soundscape_map_series.py
+    python notebooks/mapa_paisaje_sonoro/soundscape_map.py
 """
 
 import io
@@ -88,7 +88,7 @@ def to_pixels(longitude, latitude):
 
 
 def basemap(x0, x1, y0, y1):
-    """Mosaic of CARTO light tiles covering the pixel window."""
+    """Mosaic of Esri light gray tiles covering the pixel window."""
     left, right = int(x0 // 256), int(x1 // 256)
     top, bottom = int(y0 // 256), int(y1 // 256)
     mosaic = Image.new("RGB", ((right - left + 1) * 256, (bottom - top + 1) * 256), "white")
