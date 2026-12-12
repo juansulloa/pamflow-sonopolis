@@ -176,3 +176,6 @@ venv.bak/
 # Data files of the period integration (inputs and outputs)
 notebooks/integrate_data_from_periods/01_previous_data/
 notebooks/integrate_data_from_periods/output/
+
+# local outputs of acoustic patterns notebooks
+notebooks/acoustic_patterns_per_area/PB/
