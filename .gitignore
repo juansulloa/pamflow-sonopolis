@@ -184,3 +184,6 @@ notebooks/acoustic_patterns_per_area/PB/
 notebooks/mapa_paisaje_sonoro/*.png
 notebooks/mapa_paisaje_sonoro/*.pdf
 notebooks/mapa_paisaje_sonoro/*.csv
+
+# CSV files written or copied by the notebooks
+notebooks/**/*.csv
