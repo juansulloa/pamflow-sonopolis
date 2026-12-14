@@ -295,3 +295,38 @@ def test_load_data_counts_reassigned_as_negative():
     # Positives of the species are unaffected
     species_a = utils.load_data(table, "Species a")
     assert species_a["positive"].sum() == (table["validationResult"] == "Positive").sum()
+
+
+def test_update_observations_one_row_per_species_and_segment():
+    observations = make_observations()
+    # Each extra detection shares a segment with an existing one and is later
+    # reassigned to that species: (new id, existing id, wrong species)
+    extras = []
+    for new_id, existing_id, species in [(6, 0, "Species f"), (7, 2, "Species g")]:
+        extra = observations.iloc[[existing_id]].copy()
+        extra["observationID"] = str(new_id)
+        extra["scientificName"] = species
+        extra["classificationProbability"] = np.float32(0.3)
+        extras.append(extra)
+    observations = pd.concat([observations, *extras], ignore_index=True)
+
+    validations = make_segment_validations()
+    reassigned = validations.iloc[[2, 2]].copy()
+    reassigned["segmentName"] = [
+        "0.300_PBH01_20260101_000000_3.0_6.0.wav",
+        "0.300_PBH01_20260101_000000_9.0_12.0.wav",
+    ]
+    reassigned["scientificNameModel"] = ["Species f", "Species g"]
+    reassigned["scientificNameValidated"] = "Species a"
+    validations = pd.concat([validations, reassigned], ignore_index=True)
+
+    thresholds = pd.DataFrame({"scientificName": ["Species a"], "appliedCutoff": [0.5]})
+    confusions = pd.DataFrame(columns=utils.CONFUSION_COLUMNS)
+    result = nodes.update_observations(
+        observations, thresholds, confusions, validations, PARAMETERS
+    ).set_index("observationID")
+
+    # Confirmed (0) beats reassigned (6); reassigned (7) beats thresholded (2)
+    assert sorted(result.index) == [0, 4, 7]
+    assert result.loc[0, "classificationProbability"] == 1
+    assert result.loc[7, "classificationMethod"] == "human"

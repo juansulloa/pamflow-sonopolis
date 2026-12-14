@@ -156,6 +156,10 @@ def update_observations(
            a consistently confused species, relabeled and tagged.
         5. Manual annotations: segments without a model species.
 
+    Each species appears once per segment (mediaID, eventStart, eventEnd).
+    When several rows collide, the kept one is, in order: confirmed,
+    reassigned, thresholded, inferred, manual.
+
     Parameters
     ----------
     observations : pandas.DataFrame
@@ -205,16 +209,23 @@ def update_observations(
 
     manual = utils.build_manual_annotations(observations, decoded, fallback, timestamp)
 
-    combined = (
-        pd.concat([reassigned, confirmed, thresholded, inferred, manual])
-        .drop_duplicates(subset="observationID")
-        .sort_values("observationID")
-    )
+    # A segment can hold two detections that end up with the same species (e.g.
+    # one reassigned to the species of another). Keep one, in this order:
+    # confirmed, reassigned, thresholded, inferred, manual.
+    confirmed_only = confirmed[
+        ~confirmed["observationID"].isin(reassigned["observationID"])
+    ]
+    unique_ids = pd.concat(
+        [confirmed_only, reassigned, confirmed, thresholded, inferred, manual]
+    ).drop_duplicates(subset="observationID")
+    combined = unique_ids.drop_duplicates(
+        subset=["mediaID", "eventStart", "eventEnd", "scientificName"]
+    ).sort_values("observationID")
 
     logger.info(
         "Observations: %d -> %d total (thresholded machine: %d, confirmed: %d, "
         "reassigned: %d, inferred reassignments: %d, manual annotations: %d, "
-        "dropped as Negative: %d)",
+        "dropped as Negative: %d, merged as same species and segment: %d)",
         len(observations),
         len(combined),
         len(thresholded),
@@ -223,5 +234,6 @@ def update_observations(
         len(inferred),
         len(manual),
         len(rejected_ids),
+        len(unique_ids) - len(combined),
     )
     return combined
