@@ -31,3 +31,6 @@ detection_validation_parameters:
   apply_confusions: false #If true, relabel observations of species consistently confused with another one (species_confusions) and tag them 'inferred_reassignment'
   fallback_classified_by: null #classifiedBy for human-reviewed rows whose annotator is empty. null leaves it blank
   classification_timestamp: '2026-11-04T00:00:00' #ISO 8601 timestamp for human-reviewed rows, e.g. '2026-11-04T00:00:00'. null uses the run time
+
+# Cataloging date written to the CSA export (YYYY-MM-DD), null leaves it empty
+csa_cataloged_date: null

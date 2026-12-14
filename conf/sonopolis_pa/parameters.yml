@@ -7,3 +7,6 @@ timelapse:
   sample_length: 1        # Length of each sample for timelapse (in seconds)
   sample_period: '30min'  # Time interval between samples (e.g., '30min')
   sample_date: 2026-05-12 # Specific date for timelapse (YYYY-MM-DD). If null, the date with the most data will be used.
+
+# Cataloging date written to the CSA export (YYYY-MM-DD), null leaves it empty
+csa_cataloged_date: "2026-09-02"

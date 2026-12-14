@@ -21,3 +21,6 @@ species_detection_parameters:
   segment_sampling_method: stratified #How segments are sampled per species: 'random' (uniform) or 'stratified' (equal draws per classification probability bin)
   segment_n_bins: 10 #Number of equal-width probability bins, used only when segment_sampling_method is 'stratified'
   segment_seed: 123 #Integer seed to reproduce the segment sample, null for a different sample each run
+
+# Cataloging date written to the CSA export (YYYY-MM-DD), null leaves it empty
+csa_cataloged_date: null

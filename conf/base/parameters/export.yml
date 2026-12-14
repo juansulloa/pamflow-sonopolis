@@ -1,6 +1,58 @@
-DwC_eventos@pandas:
-  type: pandas.CSVDataset
-  filepath: data/output/export/DwC_eventos.csv
-CSA_eventos@pandas:
-  type: pandas.CSVDataset
-  filepath: data/output/export/CSA_eventos.csv
+# Cataloging date written to the CSA export (YYYY-MM-DD), null leaves it empty.
+# Override it per period in conf/<env>/parameters.yml
+csa_cataloged_date: null
+
+# Values of the CSA (Coleccion de Sonidos Ambientales) events export that cannot
+# be obtained from the pamDP tables or the field deployments sheet.
+export_csa:
+  constants: # written as they are to every row, keys are CSA column names
+    exist: "Yes"
+    CatalogerFirstName: "Maria Paula"
+    CatalogerLastName: "Toro-Gómez"
+    projectName: "25-203_SONÓPOLIS"
+    CommentsOfTheSound: "Audible-Ultrasonido"
+    MediaType: "NAS-COLECCIONES"
+    QualityOfRecording: "Buen estado"
+    TypeOfRecording: "Monitoreo Acústico Pasivo"
+    QualityOfCut: "Regular" # second QualityOfRecording column of the template
+    Kingdom: "Animalia"
+    IsCurrent1: "Yes"
+    Country: "Colombia"
+    State: "Cundinamarca"
+    County: "Bogotá"
+    GeodeticDatum: "WGS84"
+    geolocationDevice: "GPS"
+    SamplingProtocol: "Monitoreo acústico pasivo"
+    PrepType1: "Bloque de audios"
+    PreparedFirstName1: "Maria Paula"
+    PreparedLastName1: "Toro-Gómez"
+  folder_location_template: '\\192.168.11.120\Sonidos\{catalogNumber}'
+  repository_url_template: "https://colecciones.humboldt.org.co/rec/sonidos/{catalogNumber}"
+  periods: # deploymentGroups -> period label used in eventRemarks
+    PA: "A"
+    PB: "B"
+  localities: # locationID prefix -> LocalityDescription
+    # Period A
+    EN: "PDEM Entrenubes"
+    TN: "RDH El Tunjo"
+    TG: "RDH Torca-Guaymaral"
+    LV: "RDH La Vaca"
+    JAT: "RDH Juan Amarillo"
+    CD: "RDH Córdoba"
+    TB: "RDH Tibanica"
+    TA: "RDH Tingua Azul"
+    SM: "RDH Santa Maria Del Lago"
+    # Period B
+    BSA: "Bosque Urbano Brazo Salitre"
+    BCM: "Bosque Urbano Ciudad Montes"
+    BMN: "Bosque Urbano Mirador Nevados"
+    CT: "PEDM Cerro Torca"
+    PCN: "PEDM Conejera"
+    ZQ: "PEDM El Zuque"
+    GD: "PEDM Guadalupe"
+    SC: "PEDM Sierras Chico"
+    ST: "PEDM Soratama"
+    CHI: "RDH Chiguasuque"
+    JBQ: "RDH Jaboque"
+    HCN: "RDH La Conejera"
+    HSA: "RDH Salitre"

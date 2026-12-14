@@ -5,10 +5,20 @@ Transform standard from pamDP to camtraDP to load to GBIF
 
 """
 
-import os
-import pandas as pd
-import datetime
 import json
+import logging
+
+import pandas as pd
+
+from .utils import (
+    CSA_EVENTS_COLUMNS,
+    parse_catalog_numbers,
+    parse_recorder_configuration,
+    split_people,
+    summarize_media,
+)
+
+logger = logging.getLogger(__name__)
 
 def row_to_json(row):
     # reemplaza NaN por None para que sea JSON válido (NaN no es JSON estándar)
@@ -161,199 +171,162 @@ def from_observations_to_observations_gbif(observations, media):
 
     return dwc_observations
 
-def from_deployments_to_CSA_eventos(deployments, media, fdm):
-    # ---------------
-    # ---------------
-    # --CSA Columns--
-    # ---------------
-    # ---------------
-    mandatory_columns_CSA_eventos = [
-        "exist",
-        "projectName",
-        "MediaType",
-        "RecordingEquipment",
-        "SamplingRate",
-        "Resolution",
-        "TypeOfRecording",
-        "MicrophoneTrademark",
-        "IsCurrent1",
-        "Country",
-        "State",
-        "County",
-        "Habitat",
-        "HabitatCharacteristics",
-        "MinimumEleveation",
-        "Latitude",
-        "Longitude",
-        "GeodeticDatum",
-        "geolocationDevice",
-        "StartDate",
-        "CollectorFirstName1",
-        "CollectorLastName1",
-        "PreparedFirstName1",
-        "PreparedLastName1",
-    ]
-    non_mandatory_columns_CSA_eventos = [
-        "FieldNumber",
-        "CatalogNumber",
-        "CatalogerLastName",
-        "CatalogerFirstName",
-        "catalogedDate",
-        "FolderLocation",
-        "Duration(HH:MM:SS)",
-        "FolderLocation",
-        "PublishedRepository",
-        "CommentsOfTheRecording",
-        "Kingdom",
-        "VerbatimLocality",
-        "NationalParkName",
-        "EndDate",
-        "EventTime",
-        "recorderHeight",
-        "CollectingMethod",
-        "eventRemarks",
-        "PrepType1",
-        "numberOfFiles",
-        "Description1",
-        "OtherCatalogNumber1",
-    ]
-    columnas_CSA_eventos = (
-        mandatory_columns_CSA_eventos + non_mandatory_columns_CSA_eventos
-    )
+def from_deployments_to_csa_events(
+    deployments, media, field_sheet, parameters, cataloged_date=None
+):
+    """
+    Build the events table of the CSA (Coleccion de Sonidos Ambientales) format.
 
-    # --------------------
-    # --------------------
-    # --Renaming Columns--
-    # --------------------
-    # --------------------
+    One row is produced per deployment with recordings, in the order of the
+    field deployments sheet.
 
-    deployments_rename_dictionary = {
-        "latitude": "Latitude",
-        "longitude": "Longitude",
-        "recorderModel": "MicrophoneTrademark",
-    }
-    media_rename_dictionary = {"sampleRate": "SamplingRate", "bitDepth": "Resolution"}
+    Parameters
+    ----------
+    deployments : pandas.DataFrame
+        pamDP deployments table.
+    media : pandas.DataFrame
+        pamDP media table.
+    field_sheet : pandas.DataFrame
+        Field deployments sheet. Besides its usual columns it must contain
+        ElevacionMinima. Catalog numbers are read from the start of
+        deploymentComments ('catalogNumber:IAvH-CSA-<number> | comment'). A
+        catalogNumber column is optional and only used to cross-check them.
+    parameters : dict
+        The export_csa parameters: constants, localities (locationID prefix to
+        area name), periods (deploymentGroups to period label),
+        folder_location_template and repository_url_template.
+    cataloged_date : str, optional
+        ISO 8601 date written to catalogedDate. Left empty if not given.
 
-    fdm_rename_dictionary = {
-            "Ubicación en el medio de almacenamiento": "FolderLocation",
-            "Indicador de evento": "FieldNumber",
-            "Nombre de la carpeta proyecto (NOMBRE_NÚMEROIAVH)": "projectName",
-            "Equipo de grabación": "RecordingEquipment",
-            "Medio de almacenamiento temporal": "MediaType",
-            "Comentario de sonido": "CommentsOfTheRecording",
-            "País": "Country",
-            "Departamento": "State",
-            "Municipio": "County",
-            "Localidad": "VerbatimLocality",
-            "Área Natural Protegida": "NationalParkName",
-            "Hábitat": "Habitat",
-            "Características del hábitat": "HabitatCharacteristics",
-            "Elevación": "MinimumEleveation",
-            "Instrumento de geolocalización": "geolocationDevice",
-            "Fecha inicial": "StartDate",
-            "Fecha final": "EndDate",
-            "Altura de la grabadora respecto al suelo": "recorderHeight",
-            "Configuración de muestreo": "CollectingMethod",
-            "Nombre del instalador": "CollectorFirstName1",
-            "Apellido  del instalador": "CollectorLastName1",
-            "Numero de archivos": "numberOfFiles",
-        }
+    Returns
+    -------
+    pandas.DataFrame
+        Table with the columns of the CSA template, in the same order.
+    """
+    if "ElevacionMinima" not in field_sheet.columns:
+        raise ValueError("The field deployments sheet lacks the column ElevacionMinima")
 
-    fdm = fdm[
-        list(fdm_rename_dictionary.keys()) + ["Hora inicial", "Hora final"]
-    ].rename(columns=fdm_rename_dictionary)
-    fdm["EventTime"] = (
-        fdm["Hora inicial"].astype(str) + " | " + fdm["Hora final"].astype(str)
-    )
-    fdm = fdm.drop(columns=["Hora inicial", "Hora final"])
+    catalog_numbers = parse_catalog_numbers(field_sheet["deploymentComments"])
+    assigned = catalog_numbers.dropna()
+    duplicated = sorted(assigned[assigned.duplicated()].unique())
+    if duplicated:
+        raise ValueError(f"Repeated catalog numbers: {duplicated}")
 
-    media = media[
-        list(media_rename_dictionary.keys()) + ["deploymentID", "fileLength"]
-    ].rename(columns=media_rename_dictionary)
-    deployments = deployments[
-        list(deployments_rename_dictionary.keys()) + ["deploymentID"]
-    ].rename(columns=deployments_rename_dictionary)
-    media=media.groupby("deploymentID").agg(SamplingRate=('SamplingRate','first'),
-                                    Resolution=('Resolution','first'),
-                                    fileLength=('fileLength','sum')
-                                    ).reset_index()
-    media['fileLength']=media['fileLength'].astype('int64').apply(lambda x: f"""{x//(60*60):02d}:{(x%(60*60))//60:02d}:{(x%(60*60))%60:02d}""")
-    media=media.rename(columns={'fileLength':"Duration(HH:MM:SS)"  })
-    # -------------------
-    # -------------------
-    # --Join DataFrames--
-    # -------------------
-    # -------------------
-
-
-    deployments = deployments.merge(
-        media, on="deploymentID", how="left"
-    )
-    deployments = deployments.rename(columns={"deploymentID": "FieldNumber"})
-
-    CSA_eventos = deployments.merge(fdm, on="FieldNumber", how="left")
-    CSA_eventos['FolderLocation']=CSA_eventos[['FolderLocation','FieldNumber']].apply(lambda x: os.path.join(x['FolderLocation'],x['FieldNumber']),
-                                                        axis=1
-                                                    )
-    columnas_fdm = [
-        "Nombre de la carpeta proyecto (NOMBRE_AÑO)",
-        "Indicador de evento",
-        "Fecha inicial",
-        "Fecha final",
-        "País",
-        "Departamento",
-        "Municipio",
-        "Localidad",
-        "Latitud",
-        "Longitud",
-        "Numero de archivos",
-        "Nombre del responsable",
-        "Apellido  del responsable",
-        "Equipo de grabación",
-        "Definiciones!D17",
-        "Elevación",
-        "Calidad de grabación",
-        "Nombre del proyecto",
-        "Comentario de sonido",
-        "Duración de cada grabación",
-        "Configuración de muestreo",
-        "Hábitat",
-        "Área Natural Protegida",
-        "Nombre del instalador",
-        "Apellido  del instalador",
-        "Publicado",
-        "Estrato de Vegetación",
-    ]
-    # Broadcasted columns
-    CSA_eventos["exist"] = "Yes"
-    CSA_eventos["TypeOfRecording"] = "Monitoreo Acústico Pasivo"
-    CSA_eventos["GeodeticDatum"] = "WGS84"
-    CSA_eventos["Description1"] = "WAV"
-    CSA_eventos["Kingdom"] = "Animalia"
-    CSA_eventos["PrepType1"] = "Bloque de audios"
-    CSA_eventos["IsCurrent1"] = "Yes"
-
-    # Manually set by curator
-    CSA_eventos["CatalogNumber"] = None
-    CSA_eventos["OtherCatalogNumber1"] = None
-    CSA_eventos["catalogedDate"] = None
-    CSA_eventos["PublishedRepository"] = None
-    CSA_eventos["CatalogerFirstName"] = None
-    CSA_eventos["CatalogerLastName"] = None
-    CSA_eventos["PreparedFirstName1"] = None
-    CSA_eventos["PreparedLastName1"] = None
-    CSA_eventos["eventRemarks"] = None
-    if set(CSA_eventos.columns) != set(columnas_CSA_eventos):
-        if set(CSA_eventos.columns).issubset(set(columnas_CSA_eventos)):
+    # The catalogNumber column is optional; where filled it must agree
+    if "catalogNumber" in field_sheet.columns:
+        column = field_sheet["catalogNumber"].astype("string").str.strip()
+        mismatch = column.notna() & (column != catalog_numbers.fillna(""))
+        if mismatch.any():
             raise ValueError(
-                f"Missing columns for pamDP.Media format: \n list of missing columns {set(columnas_CSA_eventos) - set(CSA_eventos.columns)}"
+                "catalogNumber and the prefix of deploymentComments differ for: "
+                f"{field_sheet.loc[mismatch, 'deploymentID'].tolist()}"
             )
-        elif set(columnas_CSA_eventos).issubset(CSA_eventos.columns):
+
+    media_summary = summarize_media(media)
+    deployments = deployments.set_index("deploymentID")
+    without_media = [
+        deployment_id
+        for deployment_id in field_sheet["deploymentID"]
+        if deployment_id not in media_summary.index
+    ]
+    if without_media:
+        logger.warning(f"Deployments left out (no recordings): {without_media}")
+
+    unknown = set(media_summary.index) - set(field_sheet["deploymentID"])
+    unknown |= set(media_summary.index) - set(deployments.index)
+    if unknown:
+        raise ValueError(
+            "Deployments with recordings that are missing from the field sheet "
+            f"or the deployments table: {sorted(unknown)}"
+        )
+
+    rows = []
+    for index, field in field_sheet.iterrows():
+        deployment_id = field["deploymentID"]
+        if deployment_id not in media_summary.index:
+            continue
+        deployment = deployments.loc[deployment_id]
+        summary = media_summary.loc[deployment_id]
+
+        elevation = field["ElevacionMinima"]
+        if pd.isna(elevation):
+            raise ValueError(f"ElevacionMinima is empty for {deployment_id}")
+
+        prefix = str(deployment["locationID"]).strip().rsplit("-", 1)[0]
+        if prefix not in parameters["localities"]:
             raise ValueError(
-                f"Extra columns for pamDP.Media format: \n The following columns are not part of pamDP.Media format {set(CSA_eventos.columns) - set(columnas_CSA_eventos)}"
+                f"locationID prefix '{prefix}' ({deployment_id}) is not listed "
+                "in export_csa.localities"
             )
+        locality = parameters["localities"][prefix]
+
+        group = deployment["deploymentGroups"]
+        if group not in parameters["periods"]:
+            raise ValueError(
+                f"deploymentGroups '{group}' ({deployment_id}) is not listed in "
+                "export_csa.periods"
+            )
+
+        effort, microphone = parse_recorder_configuration(
+            field["recorderConfiguration"], deployment["recorderModel"]
+        )
+
+        constants = parameters["constants"]
+        latitude, longitude = deployment["latitude"], deployment["longitude"]
+
+        row = dict.fromkeys(CSA_EVENTS_COLUMNS)
+        row.update(constants)
+
+        catalog_number = catalog_numbers[index]
+        if pd.isna(catalog_number):
+            logger.warning(f"{deployment_id} has recordings but no catalog number")
         else:
-            raise ValueError(f"""Column mismatch. There are extra and missing columns for pamDP.Media format. \n Expected columns: {columnas_CSA_eventos} 
-                \n Missing columns: {set(columnas_CSA_eventos) - set(CSA_eventos.columns)} 
-                \n Extra Columns{set(CSA_eventos.columns) - set(columnas_CSA_eventos)}""")
-    return CSA_eventos
+            row["CatalogNumber"] = catalog_number
+            row["FolderLocation"] = parameters["folder_location_template"].format(
+                catalogNumber=catalog_number
+            )
+            row["RepositoryURL"] = parameters["repository_url_template"].format(
+                catalogNumber=catalog_number
+            )
+
+        row.update(
+            {
+                "catalogedDate": (
+                    pd.to_datetime(cataloged_date).date() if cataloged_date else None
+                ),
+                "RecordingEquipment": deployment["recorderModel"],
+                "SamplingRate": summary["sample_rate"] / 1000,
+                "Resolution": summary["bit_depth"],
+                "Duration(HH:MM:SS)": summary["duration"],
+                "Label": deployment_id,
+                "OriginalFile": deployment_id,
+                "MicrophoneTrademark": microphone,
+                "VerbatimLocality": (
+                    f"{constants['Country']}, {constants['State']}, "
+                    f"{constants['County']}, {locality} Lat:{latitude}, "
+                    f"Long:{longitude}, elev: {elevation:g}"
+                ),
+                "LocalityDescription": locality,
+                "Habitat": deployment["habitat"],
+                "MinimumEleveation": elevation,
+                "Latitude": latitude,
+                "Longitude": longitude,
+                "StartDate": pd.to_datetime(deployment["deploymentStart"]).date(),
+                "EndDate": pd.to_datetime(deployment["deploymentEnd"]).date(),
+                "Statum": deployment["recorderHeight"],
+                "SampligEffort": effort,
+                "RecordNumber": deployment_id,
+                "CollectorFirstName1": split_people(field["setupByName"]),
+                "CollectorLastName1": split_people(field["setupByLastName"]),
+                "eventRemarks": (
+                    f"Periodo {parameters['periods'][group]} -Sonopolis "
+                    f"{deployment['locationName']}"
+                ),
+                "CountAmt1": summary["count"],
+                "Description1": summary["media_type"].split("/")[-1].lower(),
+            }
+        )
+        rows.append(row)
+
+    # object dtype keeps dates, durations and empty cells as they are
+    return pd.DataFrame(rows, columns=CSA_EVENTS_COLUMNS, dtype=object)

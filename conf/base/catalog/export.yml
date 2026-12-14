@@ -1,14 +1,11 @@
 DwC_eventos@pandas:
   type: pandas.CSVDataset
   filepath: ${globals:output_dir}/export/DwC_eventos.csv
-CSA_eventos@pandas:
-  type: pandas.CSVDataset
-  filepath: ${globals:output_dir}/export/CSA_eventos.csv
-  load_args:
-    encoding: utf-8
-  save_args:
-    encoding: utf-8
-    index: False
+csa_events@xlsx:
+  type: pamflow.datasets.csa_events.CSAEventsDataset
+  filepath: ${globals:output_dir}/export/FMD_Eventos_pasivos_SONOPOLIS.xlsx
+  template: # blank CSA workbook, not versioned: copy it here before running
+    filepath: data/input/CSA_template/FMD_Eventos_pasivos_CSA.xlsx
 media_gbif@pandas:
   type: pandas.CSVDataset
   filepath: ${globals:output_dir}/export/media_gbif.csv
