@@ -14,16 +14,19 @@ conda activate pamenv
 pip install -r requirements-mac.txt   # or requirements-win.txt on Windows
 ```
 
-Local config (not committed) must be created before running anything:
-- `conf/local/parameters.yml` — set `DEVICES_ROOT_DIRECTORY` to the folder containing per-sensor audio subdirectories.
-- `conf/local/catalog.yml` — set the filepath for `field_deployments_sheet@pandas` (an Excel sheet with a `recorderID`/`deploymentID` column matching the audio subdirectory names).
+Configuration is split into one Kedro environment per sampling period and taxonomic group. Every run must pass `--env`:
+- `sonopolis_pa` (period A, outputs in `data/output_pa`)
+- `sonopolis_pb` (period B, birds, `data/output_pb`)
+- `sonopolis_pb_anura` (period B, anurans with a custom classifier, `data/output_pb_anura`)
+
+Each `conf/<env>/` holds `parameters.yml` (`audio_root_directory`, the folder with one audio subdirectory per `deploymentID`), `catalog.yml` (field deployments sheet) and `globals.yml` (`output_dir`). Audio paths and the classifier paths are machine specific.
 
 ## Common commands
 
 ```bash
-kedro run                                  # run the default pipeline (see below)
-kedro run --pipeline=<name>                # run a single named pipeline
-kedro run --pipeline=<name> --node=<node>  # run a single node
+kedro run --env=<env>                                   # run the default pipeline (see below)
+kedro run --env=<env> --pipeline=<name>                 # run a single named pipeline
+kedro run --env=<env> --pipeline=<name> --nodes=<node>  # run a single node
 kedro viz                                  # visualize the pipeline DAG (needs kedro-viz)
 
 pytest                                     # run tests (config in pyproject.toml, coverage over src/pamflow)
@@ -44,19 +47,20 @@ Recommended first-run order (each is a registered pipeline name):
 
 ### Kedro project layout
 - `src/pamflow/pipelines/<pipeline_name>/{nodes.py, pipeline.py, utils.py}` — one folder per pipeline. `nodes.py` holds the actual transform functions (pure-ish, testable in isolation); `pipeline.py` wires them into a `kedro.pipeline.Pipeline` by declaring `inputs`/`outputs` as catalog dataset names; `utils.py` (where present) holds helpers used only within that pipeline.
-- `src/pamflow/pipeline_registry.py` — assembles pipelines into named combos (`__default__`, `pamflow`, and one entry per individual pipeline name used with `--pipeline=`). `data_science` is intentionally excluded from `__default__`/`pamflow` composite unless explicitly requested.
+- `src/pamflow/pipeline_registry.py` — assembles pipelines into named combos (`__default__`, `pamflow`, and one entry per individual pipeline name used with `--pipeline=`). `__default__` excludes `data_science`, `detection_validation` and `export`; `pamflow` is `__default__` plus `data_science`.
 - `conf/base/catalog/<pipeline_name>.yml` — Kedro Data Catalog entries, split by pipeline. Dataset names follow `<entity>@<type>` convention (e.g. `media@pamDP`, `deployments_gbif@pandas`, `graph_plot@PartitionedImage`) — the suffix after `@` indicates the dataset type/format, not a Kedro namespace.
 - `conf/base/parameters/<pipeline_name>.yml` — parameters injected as `params:<key>` node inputs.
-- `conf/local/` — gitignored, user-specific overrides (paths, credentials); merged on top of `conf/base/` at runtime.
+- `conf/sonopolis_*/` — versioned per-period environments, merged on top of `conf/base/` at runtime. A top-level key defined in an environment (e.g. `species_detection_parameters`) replaces the whole `base` block, so it must repeat all its keys.
+- `conf/local/` — gitignored, for credentials and personal files.
 - `data/input/` and `data/output/` — gitignored except for `.gitkeep`/small samples; pipeline outputs land here by default, organized by pipeline name.
 
 ### Pipeline dependency chain
 Pipelines pass data through the catalog rather than calling each other directly. The rough data flow:
-1. `data_preparation`: scans `DEVICES_ROOT_DIRECTORY` + the field deployments Excel sheet → produces `media@pamDP` and `deployments@pamDP` (the two datasets nearly every downstream pipeline consumes).
+1. `data_preparation`: scans `audio_root_directory` + the field deployments Excel sheet → produces `media@pamDP` and `deployments@pamDP` (the two datasets nearly every downstream pipeline consumes).
 2. `quality_control`, `graphical_soundscape`, `acoustic_indices`, `species_detection` all consume `media@pamDP`/`deployments@pamDP` independently and can run in any order relative to each other.
 3. `species_detection` produces `observations@pamDP` and segment audio/spectrograms used for manual annotation.
 4. `data_science` consumes manually-annotated data (`manual_annotations@PartitionedDataset`) to find detection thresholds and build train/test spectrogram datasets — this is why it's excluded from the default pipeline (it depends on a human-in-the-loop annotation step).
-5. `export` reformats `media@pamDP`, `deployments@pamDP`, and thresholded observations into GBIF/Darwin Core-style CSVs.
+5. `export` reformats `media@pamDP`, `deployments@pamDP`, and thresholded observations into GBIF/Darwin Core-style CSVs, and writes the CSA events workbook (needs the blank template in `data/input/CSA_template/`). It runs after `detection_validation`.
 6. `detection_validation` (standalone, excluded from the default pipeline like `data_science`) turns manual validations of detected segments (a folder of annotation CSVs under `<output_dir>/validation/validation_results`) into a segment validation table, per-species confidence thresholds, and a validated `observations_thresholded` table. Run it after the manual validation step.
 
 ### Custom Kedro datasets (`src/pamflow/datasets/`)
@@ -68,4 +72,4 @@ Pipelines pass data through the catalog rather than calling each other directly.
 `notebooks/` contains exploratory/one-off analysis scripts (not part of the Kedro pipeline) — soundscape comparisons, PANNs tagging analysis, manual-validation workflows, EDA. These are run standalone, not via `kedro run`.
 
 ### Docs
-`docs/source/` builds Sphinx/MyST docs (see `.readthedocs.yaml`); published docs are at pamflow.readthedocs.io. This repo's README defers general pamflow documentation there and keeps only Sonópolis-specific setup instructions locally.
+`docs/source/` builds Sphinx/MyST docs (see `.readthedocs.yaml`); published docs are at pamflow.readthedocs.io. This repo's README (in Spanish) defers general pamflow documentation there and describes only what is specific to Sonópolis.
